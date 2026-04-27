@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>API Test</title>
+    <script>
+        const API_BASE = '/api';
+        
+        async function testLogin() {
+            log('Testing login...');
+            try {
+                const formData = new URLSearchParams();
+                formData.append('username', 'admin@tokenhub.dev');
+                formData.append('password', 'admin123');
+                
+                const response = await fetch(`${API_BASE}/auth/login`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded'
+                    },
+                    body: formData
+                });
+                
+                log('Login response status: ' + response.status);
+                const data = await response.json();
+                log('Login response: ' + JSON.stringify(data));
+                
+                if (data.access_token) {
+                    log('SUCCESS: Got token!');
+                    localStorage.setItem('token', data.access_token);
+                    
+                    // Test profile
+                    log('Testing profile...');
+                    const profileResp = await fetch(`${API_BASE}/users/profile`, {
+                        headers: { 'Authorization': `Bearer ${data.access_token}` }
+                    });
+                    log('Profile status: ' + profileResp.status);
+                    const profile = await profileResp.json();
+                    log('Profile: ' + JSON.stringify(profile));
+                }
+            } catch (e) {
+                log('ERROR: ' + e.message);
+            }
+        }
+        
+        function log(msg) {
+            document.getElementById('log').innerHTML += '<div>' + msg + '</div>';
+            console.log(msg);
+        }
+    </script>
+</head>
+<body>
+    <h1>API Test</h1>
+    <button onclick="testLogin()">Test Login</button>
+    <div id="log" style="margin-top: 20px; font-family: monospace;"></div>
+</body>
+</html>

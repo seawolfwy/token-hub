@@ -1,0 +1,2277 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TokenHub - LLM Token Proxy Platform</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        primary: {
+                            50: '#eff6ff',
+                            100: '#dbeafe',
+                            200: '#bfdbfe',
+                            300: '#93c5fd',
+                            400: '#60a5fa',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                            800: '#1e40af',
+                            900: '#1e3a8a',
+                        },
+                        dark: {
+                            900: '#0f172a',
+                            800: '#1e293b',
+                            700: '#334155',
+                            600: '#475569',
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        * {
+            scrollbar-width: thin;
+            scrollbar-color: #475569 #1e293b;
+        }
+        body {
+            font-family: 'Inter', system-ui, sans-serif;
+        }
+        .glass {
+            background: rgba(30, 41, 59, 0.7);
+            backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .gradient-text {
+            background: linear-gradient(135deg, #3b82f6 0%, #06b6d4 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        .gradient-border {
+            position: relative;
+            background: linear-gradient(#1e293b, #1e293b) padding-box,
+                        linear-gradient(135deg, #3b82f6, #06b6d4) border-box;
+            border: 1px solid transparent;
+        }
+        @keyframes pulse-glow {
+            0%, 100% { box-shadow: 0 0 20px rgba(59, 130, 246, 0.3); }
+            50% { box-shadow: 0 0 40px rgba(59, 130, 246, 0.6); }
+        }
+        .glow-effect {
+            animation: pulse-glow 3s ease-in-out infinite;
+        }
+        @keyframes float {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-20px); }
+        }
+        .float-animation {
+            animation: float 6s ease-in-out infinite;
+        }
+        .code-block {
+            background: rgba(15, 23, 42, 0.8);
+            border: 1px solid rgba(59, 130, 246, 0.3);
+            border-radius: 12px;
+            font-family: 'JetBrains Mono', monospace;
+        }
+    </style>
+</head>
+<body class="bg-dark-900 text-gray-100 min-h-screen">
+    <div id="app"></div>
+
+    <script>
+        // ============================================
+        // TokenHub - Main Application
+        // ============================================
+
+        // DEBUG: Add click listener to body
+        document.addEventListener('click', function(e) {
+            const target = e.target.closest('[onclick]');
+            if (target) {
+                console.log('Click detected on:', target.tagName, 'onclick:', target.getAttribute('onclick'));
+            }
+        });
+        
+        // Global error handler
+        window.addEventListener('error', function(e) {
+            console.error('JS Error:', e.message, 'at line', e.lineno);
+        });
+
+        // API Configuration
+        const API_BASE = '/api';
+
+        // API Service
+        const api = {
+            token: localStorage.getItem('token'),
+
+            async request(endpoint, options = {}) {
+                const headers = {
+                    'Content-Type': 'application/json',
+                    ...options.headers
+                };
+
+                if (this.token) {
+                    headers['Authorization'] = `Bearer ${this.token}`;
+                }
+
+                try {
+                    const response = await fetch(`${API_BASE}${endpoint}`, {
+                        ...options,
+                        headers
+                    });
+
+                    const data = await response.json();
+
+                    if (!response.ok) {
+                        throw new Error(data.detail || 'Request failed');
+                    }
+
+                    return data;
+                } catch (error) {
+                    console.error('API Error:', error);
+                    throw error;
+                }
+            },
+
+            // Auth
+            async login(email, password) {
+                const formData = new URLSearchParams();
+                formData.append('username', email);
+                formData.append('password', password);
+
+                const response = await fetch(`${API_BASE}/auth/login`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded'
+                    },
+                    body: formData
+                });
+
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail);
+                return data;
+            },
+
+            async register(email, username, password) {
+                return this.request('/auth/register', {
+                    method: 'POST',
+                    body: JSON.stringify({ email, username, password })
+                });
+            },
+
+            async getMe() {
+                return this.request('/auth/me');
+            },
+
+            // User
+            async getProfile() {
+                return this.request('/users/profile');
+            },
+
+            async updateProfile(data) {
+                return this.request('/users/profile', {
+                    method: 'PUT',
+                    body: JSON.stringify(data)
+                });
+            },
+
+            async getBalance() {
+                return this.request('/users/balance');
+            },
+
+            async getTransactions() {
+                return this.request('/transactions');
+            },
+
+            // API Keys
+            async getApiKeys() {
+                return this.request('/keys');
+            },
+
+            async createApiKey(data) {
+                return this.request('/keys', {
+                    method: 'POST',
+                    body: JSON.stringify(data)
+                });
+            },
+
+            async deleteApiKey(id) {
+                return this.request(`/keys/${id}`, { method: 'DELETE' });
+            },
+
+            // User API Keys (for providers like Qwen)
+            async getProviderKeys() {
+                return this.request('/provider-keys');
+            },
+
+            async createProviderKey(data) {
+                return this.request('/provider-keys', {
+                    method: 'POST',
+                    body: JSON.stringify(data)
+                });
+            },
+
+            async deleteProviderKey(id) {
+                return this.request(`/provider-keys/${id}`, { method: 'DELETE' });
+            },
+
+            // PayPal
+            async createPaypalOrder(tokens) {
+                const response = await fetch(`${API_BASE}/paypal/create-order?tokens=${tokens}`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${this.token}`
+                    }
+                });
+                return response.json();
+            },
+
+            // Withdrawals
+            async createWithdrawal(amount, paypalEmail) {
+                return this.request('/tokens/withdraw', {
+                    method: 'POST',
+                    body: JSON.stringify({ amount, paypal_email: paypalEmail })
+                });
+            },
+
+            async getWithdrawals() {
+                return this.request('/tokens/withdrawals');
+            },
+
+            async getRecharges() {
+                return this.request('/tokens/recharges');
+            },
+
+            // Admin
+            async getAdminStats() {
+                return this.request('/admin/stats');
+            },
+
+            async getAdminUsers(search) {
+                const query = search ? `?search=${encodeURIComponent(search)}` : '';
+                return this.request(`/admin/users${query}`);
+            },
+
+            async updateAdminUser(id, data) {
+                return this.request(`/admin/users/${id}`, {
+                    method: 'PUT',
+                    body: JSON.stringify(data)
+                });
+            },
+
+            async getPendingRecharges() {
+                return this.request('/admin/recharges/pending');
+            },
+
+            async approveRecharge(id, notes) {
+                return this.request(`/admin/recharges/${id}/approve`, {
+                    method: 'POST',
+                    body: JSON.stringify({ notes })
+                });
+            },
+
+            async rejectRecharge(id, notes) {
+                return this.request(`/admin/recharges/${id}/reject`, {
+                    method: 'POST',
+                    body: JSON.stringify({ notes })
+                });
+            },
+
+            async getPendingWithdrawals() {
+                return this.request('/admin/withdrawals/pending');
+            },
+
+            async approveWithdrawal(id, notes) {
+                return this.request(`/admin/withdrawals/${id}/approve`, {
+                    method: 'POST',
+                    body: JSON.stringify({ notes })
+                });
+            },
+
+            async rejectWithdrawal(id, notes) {
+                return this.request(`/admin/withdrawals/${id}/reject`, {
+                    method: 'POST',
+                    body: JSON.stringify({ notes })
+                });
+            },
+
+            async getPricing() {
+                return this.request('/admin/pricing');
+            },
+
+            async updatePricing(prices) {
+                return this.request('/admin/pricing', {
+                    method: 'PUT',
+                    body: JSON.stringify(prices)
+                });
+            },
+
+            async deletePricingModel(modelId) {
+                return this.request(`/admin/pricing/${modelId}`, { method: 'DELETE' });
+            },
+
+            async getPublicPricing() {
+                // Public endpoint - no auth needed
+                const response = await fetch(`${API_BASE}/pricing`);
+                if (!response.ok) throw new Error('Failed to fetch pricing');
+                return response.json();
+            },
+
+            setToken(token) {
+                this.token = token;
+                if (token) {
+                    localStorage.setItem('token', token);
+                } else {
+                    localStorage.removeItem('token');
+                }
+            },
+
+            clearToken() {
+                this.setToken(null);
+            }
+        };
+
+        // Router
+        const routes = {
+            '/': { component: 'Home', title: 'Home' },
+            '/login': { component: 'Login', title: 'Login' },
+            '/register': { component: 'Register', title: 'Register' },
+            '/dashboard': { component: 'Dashboard', title: 'Dashboard', auth: true },
+            '/api-keys': { component: 'ApiKeys', title: 'API Keys', auth: true },
+            '/recharge': { component: 'Recharge', title: 'Recharge', auth: true },
+            '/withdraw': { component: 'Withdraw', title: 'Withdraw', auth: true },
+            '/history': { component: 'History', title: 'History', auth: true },
+            '/admin': { component: 'Admin', title: 'Admin', auth: true, admin: true },
+        };
+
+        // State Management
+        const state = {
+            currentRoute: '/',
+            user: null,
+            isAuthenticated: false,
+            isAdmin: false,
+            balances: { free: 0, paid: 0 },
+            apiKeys: [],
+            transactions: [],
+            pricing: {},
+            homeModels: [],
+            sidebarCollapsed: false,
+            editingPricing: null,
+            newPricingModel: '',
+            newPricingName: '',
+            newPricingInput: '',
+            newPricingOutput: '',
+            // API Key detail modal
+            selectedApiKey: null,
+        };
+
+        // Mock Data
+        const mockPricing = {
+            'gpt-3.5-turbo': { name: 'GPT-3.5 Turbo', input: 0.5, output: 1.5 },
+            'gpt-4': { name: 'GPT-4', input: 3, output: 6 },
+            'claude-3': { name: 'Claude-3', input: 2.5, output: 7.5 },
+            'ernie-4': { name: 'ERNIE 4', input: 1.2, output: 3.6 },
+            'qwen-2.5': { name: 'Qwen 2.5', input: 0.8, output: 2.4 },
+            'deepseek-v3': { name: 'DeepSeek V3', input: 0.1, output: 0.3 },
+        };
+
+        // Utility Functions
+        function formatNumber(num) {
+            return new Intl.NumberFormat('en-US').format(num);
+        }
+
+        function formatDate(date) {
+            return new Date(date).toLocaleDateString('en-US', {
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+        }
+
+        function generateApiKey() {
+            return 'tk_' + Array.from({length: 48}, () => 
+                Math.random().toString(36).charAt(2)
+            ).join('');
+        }
+
+        // Icons (Lucide-style SVGs)
+        const icons = {
+            menu: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>`,
+            close: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+            copy: `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
+            code: `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
+            plus: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`,
+            trash: `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`,
+            key: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><key/>
+            <circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>`,
+            wallet: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>`,
+            chart: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>`,
+            logout: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>`,
+            user: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`,
+            home: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
+            settings: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`,
+            check: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
+            alert: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`,
+            rocket: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>`,
+            zap: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>`,
+            shield: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>`,
+            dollar: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="2" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>`,
+            refresh: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>`,
+            arrow: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>`,
+            eye: `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`,
+            eyeOff: `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>`,
+            users: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+            clock: `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`,
+            trending: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>`,
+            activity: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>`,
+            chevronLeft: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>`,
+            chevronRight: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`,
+            edit: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,
+            save: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg>`,
+        };
+
+        // Components
+        function Navbar() {
+            const isAuth = state.isAuthenticated;
+            return `
+                <nav class="fixed top-0 left-0 right-0 z-50 glass">
+                    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                        <div class="flex items-center justify-between h-16">
+                            <div class="flex items-center gap-2 cursor-pointer" onclick="navigate('/')">
+                                <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-primary-500 to-cyan-500 flex items-center justify-center">
+                                    <span class="text-white font-bold text-sm">TH</span>
+                                </div>
+                                <span class="text-xl font-semibold gradient-text">TokenHub</span>
+                            </div>
+                            <div class="hidden md:flex items-center gap-8">
+                                <a href="#features" class="text-gray-400 hover:text-white transition-colors">Features</a>
+                                <a href="#pricing" class="text-gray-400 hover:text-white transition-colors">Pricing</a>
+                                <a href="#docs" class="text-gray-400 hover:text-white transition-colors">Docs</a>
+                                ${isAuth ? `
+                                    <a href="/dashboard" onclick="navigate('/dashboard'); return false;" class="text-gray-400 hover:text-white transition-colors">Dashboard</a>
+                                    <button onclick="logout()" class="text-gray-400 hover:text-white transition-colors flex items-center gap-2">
+                                        ${icons.logout}
+                                        <span>Logout</span>
+                                    </button>
+                                ` : `
+                                    <button onclick="navigate('/login')" class="text-gray-400 hover:text-white transition-colors">Login</button>
+                                    <button onclick="navigate('/register')" class="px-4 py-2 bg-primary-600 hover:bg-primary-500 rounded-lg transition-colors">
+                                        Get Started
+                                    </button>
+                                `}
+                            </div>
+                            <button class="md:hidden text-gray-400" onclick="toggleMobileMenu()">
+                                ${icons.menu}
+                            </button>
+                        </div>
+                    </div>
+                </nav>
+            `;
+        }
+
+        function Sidebar() {
+            const menuItems = [
+                { path: '/dashboard', icon: icons.home, label: 'Dashboard' },
+                { path: '/api-keys', icon: icons.key, label: 'API Keys' },
+                { path: '/recharge', icon: icons.wallet, label: 'Recharge' },
+                { path: '/withdraw', icon: icons.dollar, label: 'Withdraw' },
+                { path: '/history', icon: icons.chart, label: 'History' },
+            ];
+
+            if (state.isAdmin) {
+                menuItems.push({ path: '/admin', icon: icons.settings, label: 'Admin' });
+            }
+
+            const collapsed = state.sidebarCollapsed;
+            
+            return `
+                <aside class="fixed left-0 top-16 bottom-0 ${collapsed ? 'w-16' : 'w-64'} glass border-r border-white/5 overflow-y-auto transition-all duration-300 z-40">
+                    <div class="p-4">
+                        ${collapsed ? `
+                            <div class="flex flex-col items-center gap-2">
+                                ${menuItems.map(item => `
+                                    <a href="${item.path}" onclick="navigate('${item.path}'); return false;"
+                                       class="p-3 rounded-lg transition-all ${state.currentRoute === item.path ? 'bg-primary-600/20 text-primary-400' : 'text-gray-400 hover:bg-white/5 hover:text-white'}"
+                                       title="${item.label}">
+                                        ${item.icon}
+                                    </a>
+                                `).join('')}
+                            </div>
+                        ` : `
+                            <div class="mb-6 p-4 rounded-xl bg-gradient-to-br from-primary-600/20 to-cyan-500/20 border border-primary-500/20">
+                                <div class="text-sm text-gray-400 mb-1">Account Balance</div>
+                                <div class="text-2xl font-bold text-white">${formatNumber(state.balances.free + state.balances.paid)}</div>
+                                <div class="text-xs text-gray-500 mt-1">Tokens</div>
+                            </div>
+                            <nav class="space-y-1">
+                                ${menuItems.map(item => `
+                                    <a href="${item.path}" onclick="navigate('${item.path}'); return false;"
+                                       class="flex items-center gap-3 px-4 py-3 rounded-lg transition-all ${state.currentRoute === item.path ? 'bg-primary-600/20 text-primary-400' : 'text-gray-400 hover:bg-white/5 hover:text-white'}">
+                                        ${item.icon}
+                                        <span>${item.label}</span>
+                                    </a>
+                                `).join('')}
+                            </nav>
+                        `}
+                    </div>
+                </aside>
+                <button onclick="toggleSidebar()" class="fixed left-${collapsed ? '16' : '64'} top-20 z-50 p-2 rounded-lg glass hover:bg-white/10 transition-all">
+                    ${collapsed ? icons.chevronRight : icons.chevronLeft}
+                </button>
+            `;
+        }
+        
+        function toggleSidebar() {
+            state.sidebarCollapsed = !state.sidebarCollapsed;
+            render();
+        }
+
+        // Home page model rendering
+        async function renderHomeModels() {
+            const grid = document.getElementById('home-models-grid');
+            if (!grid) return;
+
+            // Use cached models if already loaded
+            if (state.homeModels.length > 0) {
+                renderModelsToGrid(grid);
+                return;
+            }
+
+            try {
+                const response = await api.getPublicPricing();
+                // Handle both array and {success, result} formats
+                const models = response.result || response;
+                state.homeModels = Array.isArray(models) ? models : (models.models || Object.entries(models || {}).map(([key, v]) => ({
+                    model_id: key,
+                    name: v.name || v.name,
+                    input_price: v.input || v.input_price,
+                    output_price: v.output || v.output_price,
+                    provider: v.provider || 'qwen',
+                    context_window: v.context_window || v.context || 32000,
+                    description: v.description || ''
+                })));
+                renderModelsToGrid(grid);
+            } catch (err) {
+                console.error('Failed to load models:', err);
+                grid.innerHTML = '<div class="col-span-full text-center text-red-400 py-8">Failed to load models. Please refresh.</div>';
+            }
+        }
+
+        function renderModelsToGrid(grid) {
+            const providerColors = {
+                qwen: 'bg-purple-500/20 text-purple-400',
+                openai: 'bg-green-500/20 text-green-400',
+                anthropic: 'bg-orange-500/20 text-orange-400',
+                ernie: 'bg-red-500/20 text-red-400',
+                deepseek: 'bg-cyan-500/20 text-cyan-400',
+                custom: 'bg-gray-500/20 text-gray-400'
+            };
+            const providerLabels = {
+                qwen: 'Qwen',
+                openai: 'OpenAI',
+                anthropic: 'Claude',
+                ernie: 'ERNIE',
+                deepseek: 'DeepSeek',
+                custom: 'Custom'
+            };
+
+            if (state.homeModels.length === 0) {
+                grid.innerHTML = '<div class="col-span-full text-center text-gray-500 py-12">No models available.</div>';
+                return;
+            }
+
+            grid.innerHTML = state.homeModels.map(m => {
+                const color = providerColors[m.provider] || providerColors.custom;
+                const label = providerLabels[m.provider] || m.provider || 'Custom';
+                const contextStr = m.context_window >= 1000 ? `${(m.context_window / 1000).toFixed(0)}K` : m.context_window;
+                return `
+                    <div class="p-4 rounded-xl glass hover:bg-white/5 transition-all cursor-pointer"
+                         onclick="navigate('/register')" title="Click to register">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="font-semibold text-white">${m.name || m.model_id}</span>
+                            <span class="text-xs px-2 py-1 rounded-full ${color}">${label}</span>
+                        </div>
+                        ${m.description ? `<p class="text-xs text-gray-500 mb-3">${m.description}</p>` : ''}
+                        <div class="flex items-center justify-between">
+                            <div class="text-sm text-gray-400">
+                                <span class="text-cyan-400">$${m.input_price || 0}</span>/1M in ·
+                                <span class="text-cyan-400">$${m.output_price || 0}</span>/1M out
+                            </div>
+                            <span class="text-xs text-gray-600">${contextStr} ctx</span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // Page Components
+        function HomePage() {
+            return `
+                <div class="min-h-screen bg-dark-900">
+                    ${Navbar()}
+                    
+                    <!-- Hero Section -->
+                    <section class="pt-32 pb-20 px-4">
+                        <div class="max-w-7xl mx-auto text-center">
+                            <div class="inline-flex items-center gap-2 px-4 py-2 rounded-full glass mb-8">
+                                <span class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
+                                <span class="text-sm text-gray-400">Platform Running Stable</span>
+                            </div>
+                            <h1 class="text-5xl md:text-7xl font-bold mb-6 leading-tight">
+                                <span class="gradient-text">LLM API</span><br>
+                                <span class="text-white">Unified Token Proxy Platform</span>
+                            </h1>
+                            <p class="text-xl text-gray-400 max-w-2xl mx-auto mb-10">
+                                Aggregate China's mainstream LLM APIs with one key to call all models.
+                                Supports GPT, Claude, ERNIE, Qwen, DeepSeek and more.
+                            </p>
+                            <div class="flex flex-col sm:flex-row gap-4 justify-center">
+                                <button onclick="navigate('/register')" class="px-8 py-4 bg-primary-600 hover:bg-primary-500 rounded-xl font-semibold transition-all glow-effect flex items-center justify-center gap-2">
+                                    ${icons.rocket}
+                                    Start Free Trial
+                                </button>
+                                <button onclick="navigate('/login')" class="px-8 py-4 glass hover:bg-white/10 rounded-xl font-semibold transition-all flex items-center justify-center gap-2">
+                                    View Docs
+                                    ${icons.arrow}
+                                </button>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Code Demo -->
+                    <section class="py-20 px-4">
+                        <div class="max-w-5xl mx-auto">
+                            <div class="code-block p-6 text-left">
+                                <div class="flex gap-2 mb-4">
+                                    <span class="w-3 h-3 rounded-full bg-red-500/80"></span>
+                                    <span class="w-3 h-3 rounded-full bg-yellow-500/80"></span>
+                                    <span class="w-3 h-3 rounded-full bg-green-500/80"></span>
+                                </div>
+                                <pre class="text-sm text-gray-300 overflow-x-auto"><code><span class="text-primary-400">curl</span> -X <span class="text-green-400">POST</span> https://<span class="text-cyan-400">api.tokenhub.dev</span>/v1/chat/completions \\
+  -H <span class="text-green-400">"Authorization: Bearer YOUR_API_KEY"</span> \\
+  -H <span class="text-green-400">"Content-Type: application/json"</span> \\
+  -d '{
+    <span class="text-yellow-400">"model"</span>: <span class="text-green-400">"gpt-4"</span>,
+    <span class="text-yellow-400">"messages"</span>: [
+      { <span class="text-yellow-400">"role"</span>: <span class="text-green-400">"user"</span>, <span class="text-yellow-400">"content"</span>: <span class="text-green-400">"你好"</span> }
+    ]
+  }'</code></pre>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Features -->
+                    <section id="features" class="py-20 px-4">
+                        <div class="max-w-7xl mx-auto">
+                            <div class="text-center mb-16">
+                                <h2 class="text-4xl font-bold mb-4">Why Choose TokenHub</h2>
+                                <p class="text-gray-400 text-lg">Professional, Stable, Cost-effective</p>
+                            </div>
+                            <div class="grid md:grid-cols-3 gap-8">
+                                <div class="p-6 rounded-2xl glass hover:bg-white/5 transition-all group">
+                                    <div class="w-14 h-14 rounded-xl bg-gradient-to-br from-primary-500/20 to-cyan-500/20 flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+                                        ${icons.zap}
+                                    </div>
+                                    <h3 class="text-xl font-semibold mb-3">Fast & Stable</h3>
+                                    <p class="text-gray-400">Multi-node deployment, 99.9% uptime, millisecond response</p>
+                                </div>
+                                <div class="p-6 rounded-2xl glass hover:bg-white/5 transition-all group">
+                                    <div class="w-14 h-14 rounded-xl bg-gradient-to-br from-green-500/20 to-emerald-500/20 flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+                                        ${icons.shield}
+                                    </div>
+                                    <h3 class="text-xl font-semibold mb-3">Secure & Reliable</h3>
+                                    <p class="text-gray-400">Enterprise encryption, quota protection, detailed logs</p>
+                                </div>
+                                <div class="p-6 rounded-2xl glass hover:bg-white/5 transition-all group">
+                                    <div class="w-14 h-14 rounded-xl bg-gradient-to-br from-purple-500/20 to-pink-500/20 flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+                                        ${icons.dollar}
+                                    </div>
+                                    <h3 class="text-xl font-semibold mb-3">Flexible Billing</h3>
+                                    <p class="text-gray-400">Pay-as-you-go, transparent pricing, PayPal support</p>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Models -->
+                    <section class="py-20 px-4 bg-dark-800/50">
+                        <div class="max-w-7xl mx-auto">
+                            <div class="text-center mb-16">
+                                <h2 class="text-4xl font-bold mb-4">Supported Models</h2>
+                                <p class="text-gray-400 text-lg">Continuously updated...</p>
+                            </div>
+                            <div id="home-models-grid" class="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+                                <div class="col-span-full text-center text-gray-500 py-12">Loading models...</div>
+                            </div>
+                        </div>
+                    </section>
+                    ${(() => { setTimeout(renderHomeModels, 100); return ''; })()}
+
+                    <!-- Pricing Preview -->
+                    <section id="pricing" class="py-20 px-4">
+                        <div class="max-w-4xl mx-auto">
+                            <div class="text-center mb-16">
+                                <h2 class="text-4xl font-bold mb-4">Simple, Transparent Pricing</h2>
+                                <p class="text-gray-400 text-lg">Pay per Token used</p>
+                            </div>
+                            <div class="grid md:grid-cols-2 gap-8">
+                                <div class="p-8 rounded-2xl glass">
+                                    <div class="text-lg text-gray-400 mb-2">Free Credits</div>
+                                    <div class="text-4xl font-bold mb-4">100,000</div>
+                                    <div class="text-gray-500 mb-6">Tokens</div>
+                                    <ul class="space-y-3 text-gray-300">
+                                        <li class="flex items-center gap-2">${icons.check} On registration</li>
+                                        <li class="flex items-center gap-2">${icons.check} All models available</li>
+                                        <li class="flex items-center gap-2">${icons.check} 7 days validity</li>
+                                    </ul>
+                                </div>
+                                <div class="p-8 rounded-2xl bg-gradient-to-br from-primary-600/20 to-cyan-500/20 border border-primary-500/30">
+                                    <div class="text-lg text-gray-400 mb-2">Paid Recharge</div>
+                                    <div class="text-4xl font-bold mb-4">$1 = 1M</div>
+                                    <div class="text-gray-500 mb-6">Tokens (Pay-as-you-go)</div>
+                                    <ul class="space-y-3 text-gray-300">
+                                        <li class="flex items-center gap-2">${icons.check} Permanent validity</li>
+                                        <li class="flex items-center gap-2">${icons.check} PayPal payment</li>
+                                        <li class="flex items-center gap-2">${icons.check} Withdraw anytime</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Footer -->
+                    <footer class="py-12 px-4 border-t border-white/5">
+                        <div class="max-w-7xl mx-auto text-center text-gray-500">
+                            <p>&copy; 2024 TokenHub. All rights reserved.</p>
+                        </div>
+                    </footer>
+                </div>
+            `;
+        }
+
+        function LoginPage() {
+            return `
+                <div class="min-h-screen bg-dark-900 flex items-center justify-center px-4">
+                    <div class="w-full max-w-md">
+                        <div class="text-center mb-8 cursor-pointer" onclick="navigate('/')">
+                            <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary-500 to-cyan-500 flex items-center justify-center mx-auto mb-4">
+                                <span class="text-white font-bold text-2xl">TH</span>
+                            </div>
+                            <h1 class="text-2xl font-bold gradient-text">TokenHub</h1>
+                        </div>
+                        <div class="glass rounded-2xl p-8">
+                            <h2 class="text-2xl font-bold mb-6 text-center">Sign In</h2>
+                            <form onsubmit="handleLogin(event)" class="space-y-6">
+                                <div>
+                                    <label class="block text-sm text-gray-400 mb-2">Email Address</label>
+                                    <input type="email" id="login-email" required
+                                        class="w-full px-4 py-3 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none transition-colors"
+                                        placeholder="you@example.com">
+                                </div>
+                                <div>
+                                    <label class="block text-sm text-gray-400 mb-2">Password</label>
+                                    <div class="relative">
+                                        <input type="password" id="login-password" required
+                                            class="w-full px-4 py-3 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none transition-colors pr-12"
+                                            placeholder="Enter password">
+                                        <button type="button" onclick="togglePassword('login-password')" class="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white">
+                                            ${icons.eye}
+                                        </button>
+                                    </div>
+                                </div>
+                                <button type="submit" class="w-full py-3 bg-primary-600 hover:bg-primary-500 rounded-lg font-semibold transition-colors">
+                                    Sign In
+                                </button>
+                            </form>
+                            <div class="mt-6 text-center text-gray-500">
+                                Don't have an account? <a href="#" onclick="navigate('/register'); return false;" class="text-primary-400 hover:text-primary-300">Register now</a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function RegisterPage() {
+            return `
+                <div class="min-h-screen bg-dark-900 flex items-center justify-center px-4">
+                    <div class="w-full max-w-md">
+                        <div class="text-center mb-8 cursor-pointer" onclick="navigate('/')">
+                            <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary-500 to-cyan-500 flex items-center justify-center mx-auto mb-4">
+                                <span class="text-white font-bold text-2xl">TH</span>
+                            </div>
+                            <h1 class="text-2xl font-bold gradient-text">TokenHub</h1>
+                        </div>
+                        <div class="glass rounded-2xl p-8">
+                            <h2 class="text-2xl font-bold mb-6 text-center">Create Account</h2>
+                            <form onsubmit="handleRegister(event)" class="space-y-6">
+                                <div>
+                                    <label class="block text-sm text-gray-400 mb-2">Username</label>
+                                    <input type="text" id="register-name" required
+                                        class="w-full px-4 py-3 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none transition-colors"
+                                        placeholder="John Doe">
+                                </div>
+                                <div>
+                                    <label class="block text-sm text-gray-400 mb-2">Email Address</label>
+                                    <input type="email" id="register-email" required
+                                        class="w-full px-4 py-3 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none transition-colors"
+                                        placeholder="you@example.com">
+                                </div>
+                                <div>
+                                    <label class="block text-sm text-gray-400 mb-2">Password</label>
+                                    <div class="relative">
+                                        <input type="password" id="register-password" required minlength="6"
+                                            class="w-full px-4 py-3 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none transition-colors pr-12"
+                                            placeholder="Min 6 characters">
+                                        <button type="button" onclick="togglePassword('register-password')" class="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white">
+                                            ${icons.eye}
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="flex items-start gap-3">
+                                    <input type="checkbox" id="register-terms" required class="mt-1 rounded border-gray-600 bg-dark-700 text-primary-600 focus:ring-primary-500">
+                                    <label for="register-terms" class="text-sm text-gray-400">
+                                        I agree to the <a href="#" class="text-primary-400 hover:text-primary-300">Terms of Service</a> and <a href="#" class="text-primary-400 hover:text-primary-300">Privacy Policy</a>
+                                    </label>
+                                </div>
+                                <button type="submit" class="w-full py-3 bg-primary-600 hover:bg-primary-500 rounded-lg font-semibold transition-colors">
+                                    Create Account
+                                </button>
+                            </form>
+                            <div class="mt-6 text-center text-gray-500">
+                                Already have an account? <a href="#" onclick="navigate('/login'); return false;" class="text-primary-400 hover:text-primary-300">Sign in</a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function DashboardPage() {
+            const totalBalance = state.balances.free + state.balances.paid;
+            return `
+                <div class="min-h-screen bg-dark-900">
+                    ${Navbar()}
+                    ${Sidebar()}
+                    <main class="ml-64 pt-16 p-8">
+                        <div class="mb-8">
+                            <h1 class="text-3xl font-bold mb-2">Dashboard</h1>
+                            <p class="text-gray-400">Welcome back, ${state.user?.name || 'User'}</p>
+                        </div>
+
+                        <!-- Stats Cards -->
+                        <div class="grid md:grid-cols-4 gap-6 mb-8">
+                            <div class="glass rounded-xl p-6">
+                                <div class="flex items-center justify-between mb-4">
+                                    <span class="text-gray-400">Total Balance</span>
+                                    <div class="w-10 h-10 rounded-lg bg-primary-500/20 flex items-center justify-center text-primary-400">
+                                        ${icons.wallet}
+                                    </div>
+                                </div>
+                                <div class="text-3xl font-bold">${formatNumber(totalBalance)}</div>
+                                <div class="text-sm text-gray-500 mt-1">Tokens</div>
+                            </div>
+                            <div class="glass rounded-xl p-6">
+                                <div class="flex items-center justify-between mb-4">
+                                    <span class="text-gray-400">Free Credits</span>
+                                    <div class="w-10 h-10 rounded-lg bg-green-500/20 flex items-center justify-center text-green-400">
+                                        ${icons.gift}
+                                    </div>
+                                </div>
+                                <div class="text-3xl font-bold">${formatNumber(state.balances.free)}</div>
+                                <div class="text-sm text-gray-500 mt-1">Tokens</div>
+                            </div>
+                            <div class="glass rounded-xl p-6">
+                                <div class="flex items-center justify-between mb-4">
+                                    <span class="text-gray-400">Paid Balance</span>
+                                    <div class="w-10 h-10 rounded-lg bg-cyan-500/20 flex items-center justify-center text-cyan-400">
+                                        ${icons.dollar}
+                                    </div>
+                                </div>
+                                <div class="text-3xl font-bold">${formatNumber(state.balances.paid)}</div>
+                                <div class="text-sm text-gray-500 mt-1">Tokens</div>
+                            </div>
+                            <div class="glass rounded-xl p-6">
+                                <div class="flex items-center justify-between mb-4">
+                                    <span class="text-gray-400">This Month</span>
+                                    <div class="w-10 h-10 rounded-lg bg-purple-500/20 flex items-center justify-center text-purple-400">
+                                        ${icons.activity}
+                                    </div>
+                                </div>
+                                <div class="text-3xl font-bold">${formatNumber(284750)}</div>
+                                <div class="text-sm text-gray-500 mt-1">Tokens</div>
+                            </div>
+                        </div>
+
+                        <!-- Quick Actions -->
+                        <div class="grid md:grid-cols-3 gap-6 mb-8">
+                            <button onclick="navigate('/api-keys')" class="glass rounded-xl p-6 hover:bg-white/5 transition-all text-left group">
+                                <div class="w-12 h-12 rounded-xl bg-primary-500/20 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
+                                    ${icons.key}
+                                </div>
+                                <h3 class="font-semibold mb-2">Manage API Keys</h3>
+                                <p class="text-sm text-gray-400">Create, view, and delete API keys</p>
+                            </button>
+                            <button onclick="navigate('/recharge')" class="glass rounded-xl p-6 hover:bg-white/5 transition-all text-left group">
+                                <div class="w-12 h-12 rounded-xl bg-green-500/20 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
+                                    ${icons.wallet}
+                                </div>
+                                <h3 class="font-semibold mb-2">Recharge Tokens</h3>
+                                <p class="text-sm text-gray-400">Recharge more credits via PayPal</p>
+                            </button>
+                            <button onclick="navigate('/history')" class="glass rounded-xl p-6 hover:bg-white/5 transition-all text-left group">
+                                <div class="w-12 h-12 rounded-xl bg-cyan-500/20 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
+                                    ${icons.chart}
+                                </div>
+                                <h3 class="font-semibold mb-2">Transaction History</h3>
+                                <p class="text-sm text-gray-400">View detailed usage records</p>
+                            </button>
+                        </div>
+
+                        <!-- Recent Transactions -->
+                        <div class="glass rounded-xl p-6">
+                            <div class="flex items-center justify-between mb-6">
+                                <h2 class="text-xl font-semibold">Recent Transactions</h2>
+                                <button onclick="navigate('/history')" class="text-primary-400 hover:text-primary-300 text-sm flex items-center gap-1">
+                                    View All ${icons.arrow}
+                                </button>
+                            </div>
+                            <div class="overflow-x-auto">
+                                <table class="w-full">
+                                    <thead>
+                                        <tr class="text-left text-gray-400 text-sm border-b border-white/5">
+                                            <th class="pb-4">Time</th>
+                                            <th class="pb-4">Type</th>
+                                            <th class="pb-4">Model</th>
+                                            <th class="pb-4">Amount</th>
+                                            <th class="pb-4">Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="text-sm">
+                                        <tr class="border-b border-white/5 hover:bg-white/5">
+                                            <td class="py-4">2024-01-15 14:32</td>
+                                            <td class="py-4"><span class="px-2 py-1 rounded-full bg-red-500/20 text-red-400 text-xs">Usage</span></td>
+                                            <td class="py-4">gpt-4</td>
+                                            <td class="py-4 text-red-400">-12,500</td>
+                                            <td class="py-4"><span class="text-green-400">✓ Success</span></td>
+                                        </tr>
+                                        <tr class="border-b border-white/5 hover:bg-white/5">
+                                            <td class="py-4">2024-01-15 10:15</td>
+                                            <td class="py-4"><span class="px-2 py-1 rounded-full bg-green-500/20 text-green-400 text-xs">Recharge</span></td>
+                                            <td class="py-4">-</td>
+                                            <td class="py-4 text-green-400">+1,000,000</td>
+                                            <td class="py-4"><span class="text-green-400">✓ Completed</span></td>
+                                        </tr>
+                                        <tr class="border-b border-white/5 hover:bg-white/5">
+                                            <td class="py-4">2024-01-14 16:45</td>
+                                            <td class="py-4"><span class="px-2 py-1 rounded-full bg-red-500/20 text-red-400 text-xs">Usage</span></td>
+                                            <td class="py-4">deepseek-v3</td>
+                                            <td class="py-4 text-red-400">-3,200</td>
+                                            <td class="py-4"><span class="text-green-400">✓ Success</span></td>
+                                        </tr>
+                                        <tr class="hover:bg-white/5">
+                                            <td class="py-4">2024-01-14 09:00</td>
+                                            <td class="py-4"><span class="px-2 py-1 rounded-full bg-primary-500/20 text-primary-400 text-xs">Bonus</span></td>
+                                            <td class="py-4">-</td>
+                                            <td class="py-4 text-primary-400">+100,000</td>
+                                            <td class="py-4"><span class="text-green-400">✓ Credited</span></td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </main>
+                </div>
+            `;
+        }
+
+        function ApiKeysPage() {
+            return `
+                <div class="min-h-screen bg-dark-900">
+                    ${Navbar()}
+                    ${Sidebar()}
+                    <main class="ml-64 pt-16 p-8">
+                        <div class="flex items-center justify-between mb-8">
+                            <div>
+                                <h1 class="text-3xl font-bold mb-2">API Keys</h1>
+                                <p class="text-gray-400">Manage and create your API keys</p>
+                            </div>
+                            <button onclick="createApiKey()" class="px-6 py-3 bg-primary-600 hover:bg-primary-500 rounded-lg font-semibold transition-colors flex items-center gap-2">
+                                ${icons.plus}
+                                Create Key
+                            </button>
+                        </div>
+
+                        <div class="glass rounded-xl">
+                            <div class="p-6 border-b border-white/5">
+                                <div class="flex items-center gap-3 p-4 rounded-lg bg-primary-500/10 border border-primary-500/20 mb-6">
+                                    ${icons.alert}
+                                    <div class="text-sm">
+                                        <p class="text-primary-400 font-medium">Keep your API keys secure</p>
+                                        <p class="text-gray-400">API keys are only shown once at creation. Please save them.</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="p-6">
+                                ${state.apiKeys.length === 0 ? `
+                                    <div class="text-center py-12 text-gray-500">
+                                        <div class="w-16 h-16 rounded-full bg-dark-700 flex items-center justify-center mx-auto mb-4">
+                                            ${icons.key}
+                                        </div>
+                                        <p>No API keys yet</p>
+                                        <p class="text-sm mt-2">Click the button above to create your first key</p>
+                                    </div>
+                                ` : `
+                                    <div class="space-y-4">
+                                        ${state.apiKeys.map((key, i) => `
+                                            <div class="p-4 rounded-lg bg-dark-700/50 border border-white/5">
+                                                <div class="flex items-center justify-between mb-3">
+                                                    <div>
+                                                        <span class="font-medium">${key.name}</span>
+                                                        <span class="text-sm text-gray-500 ml-3">${key.model === 'all' ? 'All Models' : key.model}</span>
+                                                    </div>
+                                                    <div class="flex items-center gap-2">
+                                                        <span class="text-xs text-gray-500">${formatDate(key.created)}</span>
+                                                        <button onclick="toggleKeyDetail(${i})" class="p-1 rounded hover:bg-white/10 text-gray-400 hover:text-white" title="View API Details">
+                                                            ${icons.code}
+                                                        </button>
+                                                        <button onclick="deleteApiKey(${i})" class="text-gray-500 hover:text-red-400 transition-colors">
+                                                            ${icons.trash}
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                                <div class="flex items-center gap-2">
+                                                    <code class="flex-1 px-4 py-2 rounded bg-dark-900 text-sm font-mono text-gray-300">${key.show ? key.key : key.key.replace(/.(?=.{8})/g, '*')}</code>
+                                                    <button onclick="toggleKeyVisibility(${i})" class="p-2 rounded hover:bg-white/10 transition-colors text-gray-500 hover:text-white" title="Show/Hide">
+                                                        ${key.show ? icons.eyeOff : icons.eye}
+                                                    </button>
+                                                    <button onclick="copyToClipboard('${key.key}')" class="p-2 rounded hover:bg-white/10 transition-colors text-gray-500 hover:text-white" title="Copy">
+                                                        ${icons.copy}
+                                                    </button>
+                                                </div>
+                                                ${key.showDetail ? `
+                                                <div class="mt-4 pt-4 border-t border-white/5">
+                                                    <div class="flex items-center justify-between mb-3">
+                                                        <h4 class="text-sm font-semibold text-primary-400">API Calling Guide</h4>
+                                                        <button onclick="copyToClipboard(getApiGuideText(${i}))" class="px-3 py-1 rounded bg-dark-900 text-xs text-gray-400 hover:text-white flex items-center gap-1">
+                                                            ${icons.copy} Copy All
+                                                        </button>
+                                                    </div>
+                                                    <div class="grid md:grid-cols-3 gap-4 mb-4">
+                                                        <div class="p-3 rounded bg-dark-900">
+                                                            <div class="text-xs text-gray-500 mb-1">Base URL</div>
+                                                            <code class="text-sm text-cyan-400 break-all">https://api.tokenhub.dev/v1</code>
+                                                        </div>
+                                                        <div class="p-3 rounded bg-dark-900">
+                                                            <div class="text-xs text-gray-500 mb-1">API Key</div>
+                                                            <code class="text-sm text-cyan-400 break-all">${key.key}</code>
+                                                        </div>
+                                                        <div class="p-3 rounded bg-dark-900">
+                                                            <div class="text-xs text-gray-500 mb-1">Model</div>
+                                                            <code class="text-sm text-cyan-400">${key.model === 'all' ? 'qwen-plus, qwen-turbo, qwen-max, GPT-4...' : key.model}</code>
+                                                        </div>
+                                                    </div>
+                                                    <div class="mb-2 text-xs text-gray-500 font-medium">Python Example:</div>
+                                                    <div class="code-block p-3 text-xs overflow-x-auto">
+                                                        <pre class="text-gray-300"><code><span class="text-gray-500"># pip install openai</span>
+<span class="text-primary-400">import</span> openai
+
+openai.api_key = <span class="text-green-400">"${key.key}"</span>
+openai.api_base = <span class="text-green-400">"https://api.tokenhub.dev/v1"</span>
+
+response = openai.ChatCompletion.create(
+    model=<span class="text-green-400">"${key.model === 'all' ? 'qwen-plus' : key.model}"</span>,
+    messages=[{
+        <span class="text-yellow-400">"role"</span>: <span class="text-green-400">"user"</span>,
+        <span class="text-yellow-400">"content"</span>: <span class="text-green-400">"Hello!"</span>
+    }]
+)
+<span class="text-gray-500">print(response['choices'][0]['message']['content'])</span></code></pre>
+                                                    </div>
+                                                    <div class="mb-2 mt-3 text-xs text-gray-500 font-medium">cURL Example:</div>
+                                                    <div class="code-block p-3 text-xs overflow-x-auto">
+                                                        <pre class="text-gray-300"><code>curl https://api.tokenhub.dev/v1/chat/completions \\
+  -H <span class="text-green-400">"Authorization: Bearer ${key.key}"</span> \\
+  -H <span class="text-green-400">"Content-Type: application/json"</span> \\
+  -d '{
+    <span class="text-yellow-400">"model"</span>: <span class="text-green-400">"${key.model === 'all' ? 'qwen-plus' : key.model}"</span>,
+    <span class="text-yellow-400">"messages"</span>: [
+      { <span class="text-yellow-400">"role"</span>: <span class="text-green-400">"user"</span>, <span class="text-yellow-400">"content"</span>: <span class="text-green-400">"Hello!"</span> }
+    ]
+  }'</code></pre>
+                                                    </div>
+                                                </div>
+                                                ` : ''}
+                                            </div>
+                                        `).join('')}
+                                    </div>
+                                `}
+                            </div>
+                        </div>
+
+                        <!-- Supported Models for Quick Reference -->
+                        ${Object.keys(state.pricing || {}).length > 0 ? `
+                        <div class="mt-8 glass rounded-xl p-6">
+                            <h2 class="text-xl font-semibold mb-4">Available Models</h2>
+                            <p class="text-xs text-gray-500 mb-4">These are the models you can use with your API keys. Select the model when calling.</p>
+                            <div class="grid md:grid-cols-2 gap-3">
+                                ${Object.entries(state.pricing || {}).slice(0, 8).map(([k, m]) => `
+                                    <div class="p-3 rounded-lg bg-dark-700/50 border border-white/5">
+                                        <div class="flex items-center justify-between mb-1">
+                                            <span class="font-medium text-sm">${m.name || k}</span>
+                                            <span class="text-xs px-2 py-0.5 rounded text-gray-400">${k}</span>
+                                        </div>
+                                        <div class="text-xs text-gray-500">
+                                            <span class="text-cyan-400">$${m.input_price || m.input || 0}</span>/1M in ·
+                                            <span class="text-cyan-400">$${m.output_price || m.output || 0}</span>/1M out
+                                            · ${m.provider || 'qwen'}
+                                        </div>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                        ` : ''}
+                    </main>
+                </div>
+            `;
+        }
+
+        function RechargePage() {
+            const packages = [
+                { tokens: 100000, price: 0.1, popular: false },
+                { tokens: 1000000, price: 0.8, popular: true },
+                { tokens: 5000000, price: 3.5, popular: false },
+                { tokens: 10000000, price: 6, popular: false },
+            ];
+
+            return `
+                <div class="min-h-screen bg-dark-900">
+                    ${Navbar()}
+                    ${Sidebar()}
+                    <main class="ml-64 pt-16 p-8">
+                        <div class="mb-8">
+                            <h1 class="text-3xl font-bold mb-2">Recharge Tokens</h1>
+                            <p class="text-gray-400">Select a package and pay via PayPal</p>
+                        </div>
+
+                        <div class="grid md:grid-cols-4 gap-6 mb-8">
+                            ${packages.map(pkg => `
+                                <div class="glass rounded-xl p-6 ${pkg.popular ? 'bg-gradient-to-br from-primary-600/20 to-cyan-500/20 border border-primary-500/30' : ''} relative">
+                                    ${pkg.popular ? '<span class="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-primary-500 text-xs font-medium">Most Popular</span>' : ''}
+                                    <div class="text-center mb-4">
+                                        <div class="text-3xl font-bold mb-1">${formatNumber(pkg.tokens)}</div>
+                                        <div class="text-sm text-gray-500">Tokens</div>
+                                    </div>
+                                    <div class="text-center mb-6">
+                                        <span class="text-3xl font-bold">$${pkg.price}</span>
+                                        <span class="text-gray-500 ml-1">USD</span>
+                                    </div>
+                                    <div class="text-center text-sm text-gray-400 mb-4">
+                                        ≈ $${(pkg.price / pkg.tokens * 1000000).toFixed(4)} / 1M Tokens
+                                    </div>
+                                    <button onclick="handleRecharge(${pkg.tokens}, ${pkg.price})" 
+                                        class="w-full py-3 ${pkg.popular ? 'bg-primary-600 hover:bg-primary-500' : 'bg-dark-600 hover:bg-dark-500'} rounded-lg font-semibold transition-colors">
+                                        Select
+                                    </button>
+                                </div>
+                            `).join('')}
+                        </div>
+
+                        <!-- Custom Amount -->
+                        <div class="glass rounded-xl p-6">
+                            <h2 class="text-xl font-semibold mb-4">Custom Amount</h2>
+                            <div class="flex items-center gap-4">
+                                <div class="flex-1">
+                                    <label class="block text-sm text-gray-400 mb-2">Token Amount</label>
+                                    <input type="number" id="custom-tokens" min="1000" step="1000" placeholder="Enter token amount"
+                                        class="w-full px-4 py-3 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none transition-colors"
+                                        oninput="updateCustomPrice()">
+                                </div>
+                                <div class="flex-1">
+                                    <label class="block text-sm text-gray-400 mb-2">Amount Due</label>
+                                    <div class="px-4 py-3 rounded-lg bg-dark-700 border border-white/10">
+                                        $<span id="custom-price">0.00</span> USD
+                                    </div>
+                                </div>
+                                <div class="pt-6">
+                                    <button onclick="handleCustomRecharge()" class="px-8 py-3 bg-primary-600 hover:bg-primary-500 rounded-lg font-semibold transition-colors">
+                                        Recharge Now
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Balance Info -->
+                        <div class="mt-8 grid md:grid-cols-2 gap-6">
+                            <div class="glass rounded-xl p-6">
+                                <h3 class="font-semibold mb-4 flex items-center gap-2">
+                                    ${icons.wallet}
+                                    Current Balance
+                                </h3>
+                                <div class="space-y-3">
+                                    <div class="flex justify-between">
+                                        <span class="text-gray-400">Free Credits</span>
+                                        <span class="font-mono">${formatNumber(state.balances.free)}</span>
+                                    </div>
+                                    <div class="flex justify-between">
+                                        <span class="text-gray-400">Paid Balance</span>
+                                        <span class="font-mono">${formatNumber(state.balances.paid)}</span>
+                                    </div>
+                                    <div class="border-t border-white/5 pt-3 flex justify-between font-semibold">
+                                        <span>Total</span>
+                                        <span class="text-primary-400 font-mono">${formatNumber(state.balances.free + state.balances.paid)}</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="glass rounded-xl p-6">
+                                <h3 class="font-semibold mb-4 flex items-center gap-2">
+                                    ${icons.alert}
+                                    Recharge Info
+                                </h3>
+                                <ul class="space-y-2 text-sm text-gray-400">
+                                    <li>• PayPal payment supported</li>
+                                    <li>• Instant credit to account</li>
+                                    <li>• Permanent validity, no expiration</li>
+                                    <li>• Withdrawal available</li>
+                                </ul>
+                            </div>
+                        </div>
+                    </main>
+                </div>
+            `;
+        }
+
+        function WithdrawPage() {
+            return `
+                <div class="min-h-screen bg-dark-900">
+                    ${Navbar()}
+                    ${Sidebar()}
+                    <main class="ml-64 pt-16 p-8">
+                        <div class="mb-8">
+                            <h1 class="text-3xl font-bold mb-2">Withdraw Request</h1>
+                            <p class="text-gray-400">Convert Tokens to USD and withdraw to PayPal</p>
+                        </div>
+
+                        <div class="grid md:grid-cols-2 gap-8">
+                            <div class="glass rounded-xl p-6">
+                                <h2 class="text-xl font-semibold mb-6">Request Withdrawal</h2>
+                                <form onsubmit="handleWithdraw(event)" class="space-y-6">
+                                    <div>
+                                        <label class="block text-sm text-gray-400 mb-2">Available Balance</label>
+                                        <div class="px-4 py-3 rounded-lg bg-dark-700 border border-white/10">
+                                            <span class="text-2xl font-bold text-cyan-400">${formatNumber(state.balances.paid)}</span>
+                                            <span class="text-gray-500 ml-2">Tokens</span>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm text-gray-400 mb-2">Withdrawal Amount (Tokens)</label>
+                                        <input type="number" id="withdraw-amount" required min="10000" max="${state.balances.paid}" placeholder="Min withdrawal: 10,000"
+                                            class="w-full px-4 py-3 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none transition-colors">
+                                        <p class="text-sm text-gray-500 mt-2">Rate: 1 USD = 1,000,000 Tokens</p>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm text-gray-400 mb-2">Estimated Arrival</label>
+                                        <div class="px-4 py-3 rounded-lg bg-dark-700 border border-white/10">
+                                            ≈ $<span id="withdraw-usd">0.00</span> USD
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm text-gray-400 mb-2">PayPal Email</label>
+                                        <input type="email" id="withdraw-paypal" required placeholder="your@paypal.com"
+                                            class="w-full px-4 py-3 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none transition-colors">
+                                    </div>
+                                    <button type="submit" class="w-full py-3 bg-cyan-600 hover:bg-cyan-500 rounded-lg font-semibold transition-colors">
+                                        Submit Request
+                                    </button>
+                                </form>
+                            </div>
+
+                            <div class="space-y-6">
+                                <div class="glass rounded-xl p-6">
+                                    <h3 class="font-semibold mb-4 flex items-center gap-2">
+                                        ${icons.alert}
+                                        Withdrawal Notice
+                                    </h3>
+                                    <ul class="space-y-3 text-sm text-gray-400">
+                                        <li>• Min withdrawal: 10,000 Tokens ($0.01)</li>
+                                        <li>• Requests processed within 24 hours</li>
+                                        <li>• Fee: 5%</li>
+                                        <li>• PayPal only</li>
+                                    </ul>
+                                </div>
+                                <div class="glass rounded-xl p-6">
+                                    <h3 class="font-semibold mb-4 flex items-center gap-2">
+                                        ${icons.clock}
+                                        Withdrawal History
+                                    </h3>
+                                    <div class="space-y-3">
+                                        <div class="flex justify-between items-center py-3 border-b border-white/5">
+                                            <div>
+                                                <div class="font-mono text-sm">-50,000</div>
+                                                <div class="text-xs text-gray-500">2024-01-10</div>
+                                            </div>
+                                            <div class="text-right">
+                                                <div class="text-green-400">$0.05</div>
+                                                <span class="text-xs px-2 py-0.5 rounded-full bg-yellow-500/20 text-yellow-400">Processing</span>
+                                            </div>
+                                        </div>
+                                        <div class="flex justify-between items-center py-3">
+                                            <div>
+                                                <div class="font-mono text-sm">-100,000</div>
+                                                <div class="text-xs text-gray-500">2024-01-05</div>
+                                            </div>
+                                            <div class="text-right">
+                                                <div class="text-gray-400">$0.10</div>
+                                                <span class="text-xs px-2 py-0.5 rounded-full bg-green-500/20 text-green-400">Completed</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </main>
+                </div>
+            `;
+        }
+
+        function HistoryPage() {
+            return `
+                <div class="min-h-screen bg-dark-900">
+                    ${Navbar()}
+                    ${Sidebar()}
+                    <main class="ml-64 pt-16 p-8">
+                        <div class="flex items-center justify-between mb-8">
+                            <div>
+                                <h1 class="text-3xl font-bold mb-2">Transaction History</h1>
+                                <p class="text-gray-400">View all token usage and recharge details</p>
+                            </div>
+                            <select class="px-4 py-2 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none">
+                                <option>All Types</option>
+                                <option>API Call</option>
+                                <option>Recharge</option>
+                                <option>Bonus</option>
+                                <option>Withdrawal</option>
+                            </select>
+                        </div>
+
+                        <!-- Stats -->
+                        <div class="grid md:grid-cols-4 gap-6 mb-8">
+                            <div class="glass rounded-xl p-4">
+                                <div class="text-gray-400 text-sm mb-1">This Month</div>
+                                <div class="text-2xl font-bold">${formatNumber(284750)}</div>
+                            </div>
+                            <div class="glass rounded-xl p-4">
+                                <div class="text-gray-400 text-sm mb-1">This Month</div>
+                                <div class="text-2xl font-bold text-green-400">${formatNumber(1000000)}</div>
+                            </div>
+                            <div class="glass rounded-xl p-4">
+                                <div class="text-gray-400 text-sm mb-1">Total Usage</div>
+                                <div class="text-2xl font-bold">${formatNumber(1856250)}</div>
+                            </div>
+                            <div class="glass rounded-xl p-4">
+                                <div class="text-gray-400 text-sm mb-1">Total Recharge</div>
+                                <div class="text-2xl font-bold text-green-400">${formatNumber(3000000)}</div>
+                            </div>
+                        </div>
+
+                        <div class="glass rounded-xl overflow-hidden">
+                            <table class="w-full">
+                                <thead class="bg-dark-700/50">
+                                    <tr class="text-left text-gray-400 text-sm">
+                                        <th class="p-4">Time</th>
+                                        <th class="p-4">Type</th>
+                                        <th class="p-4">Model</th>
+                                        <th class="p-4">Input</th>
+                                        <th class="p-4">Output</th>
+                                        <th class="p-4">Total</th>
+                                        <th class="p-4">Balance</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="text-sm">
+                                    ${[
+                                        { time: '2024-01-15 14:32:15', type: 'Usage', model: 'gpt-4', input: 5200, output: 8300, total: -13500, balance: 864250 },
+                                        { time: '2024-01-15 10:15:00', type: 'Recharge', model: '-', input: 1000000, output: 0, total: 1000000, balance: 877750 },
+                                        { time: '2024-01-14 16:45:22', type: 'Usage', model: 'deepseek-v3', input: 2100, output: 1100, total: -3200, balance: 877750 },
+                                        { time: '2024-01-14 09:00:00', type: 'Bonus', model: '-', input: 100000, output: 0, total: 100000, balance: 880950 },
+                                        { time: '2024-01-13 18:22:05', type: 'Usage', model: 'gpt-3.5-turbo', input: 3400, output: 5600, total: -9000, balance: 780950 },
+                                    ].map(row => `
+                                        <tr class="border-b border-white/5 hover:bg-white/5">
+                                            <td class="p-4 font-mono text-xs">${row.time}</td>
+                                            <td class="p-4">
+                                                <span class="px-2 py-1 rounded-full text-xs ${
+                                                    row.type === 'Usage' ? 'bg-red-500/20 text-red-400' :
+                                                    row.type === 'Recharge' ? 'bg-green-500/20 text-green-400' :
+                                                    'bg-primary-500/20 text-primary-400'
+                                                }">${row.type}</span>
+                                            </td>
+                                            <td class="p-4">${row.model}</td>
+                                            <td class="p-4 text-gray-400">${row.input > 0 ? formatNumber(row.input) : '-'}</td>
+                                            <td class="p-4 text-gray-400">${row.output > 0 ? formatNumber(row.output) : '-'}</td>
+                                            <td class="p-4 font-mono ${row.total > 0 ? 'text-green-400' : 'text-red-400'}">
+                                                ${row.total > 0 ? '+' : ''}${formatNumber(Math.abs(row.total))}
+                                            </td>
+                                            <td class="p-4 font-mono">${formatNumber(row.balance)}</td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <!-- Pagination -->
+                        <div class="flex items-center justify-between mt-6">
+                            <div class="text-sm text-gray-500">Showing 1-5 of 47</div>
+                            <div class="flex gap-2">
+                                <button class="px-4 py-2 rounded-lg glass hover:bg-white/10 transition-colors disabled:opacity-50" disabled>Previous</button>
+                                <button class="px-4 py-2 rounded-lg glass hover:bg-white/10 transition-colors">Next</button>
+                            </div>
+                        </div>
+                    </main>
+                </div>
+            `;
+        }
+
+        function AdminPage() {
+            return `
+                <div class="min-h-screen bg-dark-900">
+                    ${Navbar()}
+                    <main class="pt-16 p-8">
+                        <div class="mb-8">
+                            <h1 class="text-3xl font-bold mb-2">Admin Dashboard</h1>
+                            <p class="text-gray-400">Platform management and data analysis</p>
+                        </div>
+
+                        <!-- Admin Stats -->
+                        <div class="grid md:grid-cols-5 gap-6 mb-8">
+                            <div class="glass rounded-xl p-4">
+                                <div class="text-gray-400 text-sm mb-1">Total Users</div>
+                                <div class="text-2xl font-bold">${formatNumber(1258)}</div>
+                            </div>
+                            <div class="glass rounded-xl p-4">
+                                <div class="text-gray-400 text-sm mb-1">New Today</div>
+                                <div class="text-2xl font-bold">23</div>
+                            </div>
+                            <div class="glass rounded-xl p-4">
+                                <div class="text-gray-400 text-sm mb-1">This Month</div>
+                                <div class="text-2xl font-bold">${formatNumber(15864200)}</div>
+                            </div>
+                            <div class="glass rounded-xl p-4">
+                                <div class="text-gray-400 text-sm mb-1">Pending</div>
+                                <div class="text-2xl font-bold text-yellow-400">5</div>
+                            </div>
+                            <div class="glass rounded-xl p-4">
+                                <div class="text-gray-400 text-sm mb-1">Withdrawals</div>
+                                <div class="text-2xl font-bold text-cyan-400">3</div>
+                            </div>
+                        </div>
+
+                        <div class="grid lg:grid-cols-2 gap-8">
+                            <!-- Pending Recharges -->
+                            <div class="glass rounded-xl">
+                                <div class="p-6 border-b border-white/5 flex items-center justify-between">
+                                    <h2 class="text-lg font-semibold">Pending Recharges</h2>
+                                    <span class="px-2 py-1 rounded-full bg-yellow-500/20 text-yellow-400 text-xs">5 Pending</span>
+                                </div>
+                                <div class="divide-y divide-white/5">
+                                    ${[
+                                        { user: 'alice@example.com', amount: 1000000, price: 0.8, time: '10 mins ago' },
+                                        { user: 'bob@test.com', amount: 5000000, price: 3.5, time: '30 mins ago' },
+                                        { user: 'charlie@demo.org', amount: 100000, price: 0.1, time: '1 hour ago' },
+                                    ].map(item => `
+                                        <div class="p-4 flex items-center justify-between">
+                                            <div>
+                                                <div class="font-medium">${item.user}</div>
+                                                <div class="text-sm text-gray-500">${item.time}</div>
+                                            </div>
+                                            <div class="flex items-center gap-4">
+                                                <div class="text-right">
+                                                    <div class="font-mono">+${formatNumber(item.amount)}</div>
+                                                    <div class="text-sm text-gray-500">$${item.price}</div>
+                                                </div>
+                                                <div class="flex gap-2">
+                                                    <button class="px-3 py-1 rounded bg-green-500/20 text-green-400 text-sm hover:bg-green-500/30">Approve</button>
+                                                    <button class="px-3 py-1 rounded bg-red-500/20 text-red-400 text-sm hover:bg-red-500/30">Reject</button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            </div>
+
+                            <!-- Pending Withdrawals -->
+                            <div class="glass rounded-xl">
+                                <div class="p-6 border-b border-white/5 flex items-center justify-between">
+                                    <h2 class="text-lg font-semibold">Pending Withdrawals</h2>
+                                    <span class="px-2 py-1 rounded-full bg-cyan-500/20 text-cyan-400 text-xs">3 Pending</span>
+                                </div>
+                                <div class="divide-y divide-white/5">
+                                    ${[
+                                        { user: 'david@tech.io', amount: 100000, usd: 0.1, paypal: 'david@paypal.com', time: '2 hours ago' },
+                                        { user: 'eve@web.dev', amount: 500000, usd: 0.5, paypal: 'eve@paypal.com', time: '5 hours ago' },
+                                    ].map(item => `
+                                        <div class="p-4 flex items-center justify-between">
+                                            <div>
+                                                <div class="font-medium">${item.user}</div>
+                                                <div class="text-sm text-gray-500">${item.paypal}</div>
+                                            </div>
+                                            <div class="flex items-center gap-4">
+                                                <div class="text-right">
+                                                    <div class="font-mono">-${formatNumber(item.amount)}</div>
+                                                    <div class="text-sm text-cyan-400">$${item.usd}</div>
+                                                </div>
+                                                <div class="flex gap-2">
+                                                    <button class="px-3 py-1 rounded bg-green-500/20 text-green-400 text-sm hover:bg-green-500/30">Approve</button>
+                                                    <button class="px-3 py-1 rounded bg-red-500/20 text-red-400 text-sm hover:bg-red-500/30">Reject</button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- User Management -->
+                        <div class="glass rounded-xl mt-8">
+                            <div class="p-6 border-b border-white/5">
+                                <h2 class="text-lg font-semibold">User Management</h2>
+                            </div>
+                            <div class="overflow-x-auto">
+                                <table class="w-full">
+                                    <thead class="bg-dark-700/50">
+                                        <tr class="text-left text-gray-400 text-sm">
+                                            <th class="p-4">User</th>
+                                            <th class="p-4">Role</th>
+                                            <th class="p-4">Free Balance</th>
+                                            <th class="p-4">Paid Balance</th>
+                                            <th class="p-4">Registered</th>
+                                            <th class="p-4">Action</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="text-sm">
+                                        ${[
+                                            { name: 'admin@tokenhub.dev', role: 'Admin', free: 0, paid: 99999999, time: '2024-01-01' },
+                                            { name: 'alice@example.com', role: 'User', free: 50000, paid: 500000, time: '2024-01-10' },
+                                            { name: 'bob@test.com', role: 'User', free: 100000, paid: 200000, time: '2024-01-12' },
+                                        ].map(user => `
+                                            <tr class="border-b border-white/5 hover:bg-white/5">
+                                                <td class="p-4">${user.name}</td>
+                                                <td class="p-4">
+                                                    <span class="px-2 py-1 rounded-full text-xs ${user.role === 'Admin' ? 'bg-purple-500/20 text-purple-400' : 'bg-gray-500/20 text-gray-400'}">${user.role}</span>
+                                                </td>
+                                                <td class="p-4 font-mono">${formatNumber(user.free)}</td>
+                                                <td class="p-4 font-mono">${formatNumber(user.paid)}</td>
+                                                <td class="p-4">${user.time}</td>
+                                                <td class="p-4">
+                                                    <button class="px-3 py-1 rounded glass text-sm hover:bg-white/10">Adjust</button>
+                                                </td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Pricing Configuration -->
+                        <div class="glass rounded-xl mt-8">
+                            <div class="p-6 border-b border-white/5 flex items-center justify-between">
+                                <div>
+                                    <h2 class="text-lg font-semibold">Pricing Configuration</h2>
+                                    <p class="text-xs text-gray-500 mt-1">Changes will sync to the homepage Supported Models and API Keys usage guide.</p>
+                                </div>
+                                <button onclick="showAddPricingModal()" class="px-4 py-2 bg-primary-600 hover:bg-primary-500 rounded-lg font-medium transition-colors flex items-center gap-2">
+                                    ${icons.plus}
+                                    Add Model
+                                </button>
+                            </div>
+                            <div class="p-6">
+                                ${Object.keys(state.pricing || {}).length === 0 ? `
+                                    <div class="text-center text-gray-500 py-8">
+                                        <p>No models configured yet.</p>
+                                        <button onclick="showAddPricingModal()" class="mt-4 px-4 py-2 bg-primary-600 hover:bg-primary-500 rounded-lg text-sm">
+                                            Add Your First Model
+                                        </button>
+                                    </div>
+                                ` : `
+                                <div class="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
+                                    ${Object.entries(state.pricing || {}).map(([key, model]) => `
+                                        <div class="p-4 rounded-lg bg-dark-700/50 border border-white/5">
+                                            ${state.editingPricing === key ? `
+                                                <div class="space-y-3">
+                                                    <div class="grid grid-cols-2 gap-3">
+                                                        <div>
+                                                            <div class="text-gray-500 text-xs mb-1">Model Key</div>
+                                                            <input type="text" id="pricing-key-${key}" value="${key}" readonly
+                                                                class="w-full px-2 py-1 rounded bg-dark-900/50 border border-white/10 text-sm text-gray-400 cursor-not-allowed">
+                                                        </div>
+                                                        <div>
+                                                            <div class="text-gray-500 text-xs mb-1">Display Name *</div>
+                                                            <input type="text" id="pricing-name-${key}" value="${model.name || ''}"
+                                                                class="w-full px-2 py-1 rounded bg-dark-900 border border-primary-500 text-sm focus:outline-none">
+                                                        </div>
+                                                    </div>
+                                                    <div class="grid grid-cols-3 gap-3 text-sm">
+                                                        <div>
+                                                            <div class="text-gray-500 text-xs mb-1">Input $/1M</div>
+                                                            <input type="number" id="pricing-input-${key}" value="${model.input_price || model.input || 0}" step="0.01"
+                                                                class="w-full px-2 py-1 rounded bg-dark-900 border border-white/10 text-sm focus:border-primary-500 focus:outline-none">
+                                                        </div>
+                                                        <div>
+                                                            <div class="text-gray-500 text-xs mb-1">Output $/1M</div>
+                                                            <input type="number" id="pricing-output-${key}" value="${model.output_price || model.output || 0}" step="0.01"
+                                                                class="w-full px-2 py-1 rounded bg-dark-900 border border-white/10 text-sm focus:border-primary-500 focus:outline-none">
+                                                        </div>
+                                                        <div>
+                                                            <div class="text-gray-500 text-xs mb-1">Context (tokens)</div>
+                                                            <input type="number" id="pricing-context-${key}" value="${model.context_window || 32000}"
+                                                                class="w-full px-2 py-1 rounded bg-dark-900 border border-white/10 text-sm focus:border-primary-500 focus:outline-none">
+                                                        </div>
+                                                    </div>
+                                                    <div>
+                                                        <div class="text-gray-500 text-xs mb-1">Provider</div>
+                                                        <select id="pricing-provider-${key}"
+                                                            class="w-full px-2 py-1 rounded bg-dark-900 border border-white/10 text-sm focus:border-primary-500 focus:outline-none">
+                                                            ${['qwen','openai','anthropic','ernie','deepseek','custom'].map(p => `<option value="${p}" ${(model.provider||'')===p?'selected':''}>${p}</option>`).join('')}
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <div class="text-gray-500 text-xs mb-1">API Endpoint</div>
+                                                        <input type="text" id="pricing-endpoint-${key}" value="${model.api_endpoint || ''}"
+                                                            class="w-full px-2 py-1 rounded bg-dark-900 border border-white/10 text-sm focus:border-primary-500 focus:outline-none"
+                                                            placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1">
+                                                    </div>
+                                                    <div>
+                                                        <div class="text-gray-500 text-xs mb-1">Description</div>
+                                                        <textarea id="pricing-desc-${key}" rows="2"
+                                                            class="w-full px-2 py-1 rounded bg-dark-900 border border-white/10 text-sm focus:border-primary-500 focus:outline-none resize-none">${model.description || ''}</textarea>
+                                                    </div>
+                                                    <div class="flex gap-2">
+                                                        <button onclick="savePricingModel('${key}')" class="flex-1 px-2 py-1 bg-green-600 hover:bg-green-500 rounded text-xs flex items-center justify-center gap-1">
+                                                            ${icons.save} Save
+                                                        </button>
+                                                        <button onclick="cancelEditPricing()" class="flex-1 px-2 py-1 bg-gray-600 hover:bg-gray-500 rounded text-xs">
+                                                            Cancel
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ` : `
+                                                <div class="flex items-start justify-between mb-2">
+                                                    <div>
+                                                        <div class="font-semibold">${model.name || key}</div>
+                                                        <div class="text-xs text-gray-500 font-mono">${key}</div>
+                                                    </div>
+                                                    <div class="flex gap-1">
+                                                        <button onclick="editPricingModel('${key}')" class="p-1 rounded hover:bg-white/10 text-gray-400 hover:text-white" title="Edit">
+                                                            ${icons.edit}
+                                                        </button>
+                                                        <button onclick="deletePricingModel('${key}')" class="p-1 rounded hover:bg-red-500/20 text-gray-400 hover:text-red-400" title="Delete">
+                                                            ${icons.trash}
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                                <div class="text-xs text-gray-400 mb-2 flex items-center gap-2 flex-wrap">
+                                                    <span class="px-2 py-0.5 rounded text-xs ${{'qwen':'bg-purple-500/20 text-purple-400','openai':'bg-green-500/20 text-green-400','anthropic':'bg-orange-500/20 text-orange-400','ernie':'bg-red-500/20 text-red-400','deepseek':'bg-cyan-500/20 text-cyan-400','custom':'bg-gray-500/20 text-gray-400'}[model.provider||'custom']}">${model.provider || 'qwen'}</span>
+                                                    <span class="text-gray-600">ctx: ${((model.context_window || 32000)/1000).toFixed(0)}K</span>
+                                                    <span class="${model.is_active !== false ? 'text-green-400' : 'text-red-400'}">${model.is_active !== false ? 'active' : 'inactive'}</span>
+                                                </div>
+                                                ${model.api_endpoint ? `<div class="text-xs text-gray-600 truncate mb-2" title="${model.api_endpoint}">${model.api_endpoint}</div>` : ''}
+                                                ${model.description ? `<div class="text-xs text-gray-500 mb-2">${model.description}</div>` : ''}
+                                                <div class="text-sm">
+                                                    <span class="text-gray-500">in: </span><span class="text-cyan-400">$${model.input_price || model.input || 0}/1M</span>
+                                                    <span class="text-gray-500 ml-3">out: </span><span class="text-cyan-400">$${model.output_price || model.output || 0}/1M</span>
+                                                </div>
+                                            `}
+                                        </div>
+                                    `).join('')}
+                                </div>
+                                <div class="mt-4 flex justify-end">
+                                    <button onclick="savePricingConfig()" class="px-6 py-2 bg-primary-600 hover:bg-primary-500 rounded-lg font-medium transition-colors">
+                                        Save Config
+                                    </button>
+                                </div>
+                                `}
+                            </div>
+                        </div>
+                        
+                        <!-- Add Model Modal -->
+                        <div id="addPricingModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+                            <div class="glass rounded-xl p-6 w-full max-w-lg mx-4">
+                                <div class="flex items-center justify-between mb-4">
+                                    <h3 class="text-lg font-semibold">Add New Model</h3>
+                                    <button onclick="hideAddPricingModal()" class="p-1 rounded hover:bg-white/10">${icons.close}</button>
+                                </div>
+                                <div class="space-y-4">
+                                    <div>
+                                        <label class="block text-sm text-gray-400 mb-1">Model Key *</label>
+                                        <input type="text" id="new-pricing-key"
+                                            class="w-full px-3 py-2 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none"
+                                            placeholder="e.g., qwen-plus, gpt-4">
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm text-gray-400 mb-1">Display Name *</label>
+                                        <input type="text" id="new-pricing-name"
+                                            class="w-full px-3 py-2 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none"
+                                            placeholder="e.g., Qwen Plus">
+                                    </div>
+                                    <div class="grid grid-cols-2 gap-4">
+                                        <div>
+                                            <label class="block text-sm text-gray-400 mb-1">Input ($/1M) *</label>
+                                            <input type="number" id="new-pricing-input" step="0.01"
+                                                class="w-full px-3 py-2 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none"
+                                                placeholder="0.8">
+                                        </div>
+                                        <div>
+                                            <label class="block text-sm text-gray-400 mb-1">Output ($/1M) *</label>
+                                            <input type="number" id="new-pricing-output" step="0.01"
+                                                class="w-full px-3 py-2 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none"
+                                                placeholder="2.4">
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm text-gray-400 mb-1">Provider</label>
+                                        <select id="new-pricing-provider"
+                                            class="w-full px-3 py-2 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none">
+                                            <option value="qwen">Qwen (通义千问)</option>
+                                            <option value="openai">OpenAI</option>
+                                            <option value="anthropic">Anthropic (Claude)</option>
+                                            <option value="ernie">ERNIE (文心一言)</option>
+                                            <option value="deepseek">DeepSeek</option>
+                                            <option value="custom">Custom</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm text-gray-400 mb-1">API Endpoint</label>
+                                        <input type="text" id="new-pricing-endpoint"
+                                            class="w-full px-3 py-2 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none"
+                                            placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1">
+                                    </div>
+                                    <div class="grid grid-cols-2 gap-4">
+                                        <div>
+                                            <label class="block text-sm text-gray-400 mb-1">Context Window (tokens)</label>
+                                            <input type="number" id="new-pricing-context" value="32000"
+                                                class="w-full px-3 py-2 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none"
+                                                placeholder="32000">
+                                        </div>
+                                        <div>
+                                            <label class="block text-sm text-gray-400 mb-1">Status</label>
+                                            <select id="new-pricing-active"
+                                                class="w-full px-3 py-2 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none">
+                                                <option value="true">Active</option>
+                                                <option value="false">Inactive</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm text-gray-400 mb-1">Description</label>
+                                        <textarea id="new-pricing-desc" rows="2"
+                                            class="w-full px-3 py-2 rounded-lg bg-dark-700 border border-white/10 focus:border-primary-500 focus:outline-none resize-none"
+                                            placeholder="Model description..."></textarea>
+                                    </div>
+                                </div>
+                                <div class="flex gap-3 mt-6">
+                                    <button onclick="hideAddPricingModal()" class="flex-1 px-4 py-2 rounded-lg glass hover:bg-white/10 transition-colors">
+                                        Cancel
+                                    </button>
+                                    <button onclick="addPricingModel()" class="flex-1 px-4 py-2 bg-primary-600 hover:bg-primary-500 rounded-lg font-medium transition-colors">
+                                        Add Model
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </main>
+                </div>
+            `;
+        }
+
+        // Event Handlers
+        async function handleLogin(e) {
+            e.preventDefault();
+            const email = document.getElementById('login-email').value;
+            const password = document.getElementById('login-password').value;
+            
+            try {
+                showToast('Logging in...', 'info');
+                console.log('Step 1: Calling api.login...');
+                const data = await api.login(email, password);
+                console.log('Step 2: Login successful, token:', data.access_token ? 'received' : 'missing');
+                api.setToken(data.access_token);
+                console.log('Step 3: Token set to api');
+
+                // Fetch user profile
+                console.log('Step 4: Calling api.getProfile...');
+                const user = await api.getProfile();
+                console.log('Step 5: Profile received:', user);
+                state.user = { name: user.username, email: user.email };
+                state.isAuthenticated = true;
+                state.isAdmin = user.role === 'admin';
+
+                // Fetch balance
+                console.log('Step 6: Calling api.getBalance...');
+                const balance = await api.getBalance();
+                console.log('Step 7: Balance received:', balance);
+                state.balances = { free: balance.free_balance, paid: balance.paid_balance };
+
+                // Fetch API keys
+                console.log('Step 8: Calling api.getApiKeys...');
+                const keys = await api.getApiKeys();
+                console.log('Step 9: Keys received:', keys);
+                state.apiKeys = keys.map(k => ({ ...k, show: false, showDetail: false }));
+
+                // Load admin pricing if user is admin
+                if (user.role === 'admin') {
+                    await loadAdminPricing();
+                }
+
+                console.log('Step 10: Navigating to dashboard...');
+                navigate('/dashboard');
+                showToast('Login successful!', 'success');
+            } catch (error) {
+                console.error('Login error:', error);
+                showToast(error.message || 'Login failed', 'error');
+            }
+        }
+
+        async function handleRegister(e) {
+            e.preventDefault();
+            const name = document.getElementById('register-name').value;
+            const email = document.getElementById('register-email').value;
+            const password = document.getElementById('register-password').value;
+            
+            try {
+                showToast('Creating account...', 'info');
+                const data = await api.register(email, name, password);
+                api.setToken(data.access_token);
+                
+                state.user = { name, email };
+                state.isAuthenticated = true;
+                state.isAdmin = false;
+                state.balances = { free: 100000, paid: 0 }; // 100K free tokens
+                state.apiKeys = [];
+
+                navigate('/dashboard');
+                showToast('Registration successful! 100,000 free Tokens credited!', 'success');
+            } catch (error) {
+                showToast(error.message || 'Registration failed', 'error');
+            }
+        }
+
+        function logout() {
+            api.clearToken();
+            state.user = null;
+            state.isAuthenticated = false;
+            state.isAdmin = false;
+            state.balances = { free: 0, paid: 0 };
+            state.apiKeys = [];
+            navigate('/');
+            showToast('Logged out', 'info');
+        }
+
+        async function createApiKey() {
+            const name = prompt('Enter key name (e.g., My Production Key):');
+            if (!name) return;
+
+            const model = prompt('Model (e.g., qwen-plus, gpt-4) or press Enter for all:', 'all');
+            if (model === null) return;
+
+            try {
+                const result = await api.createApiKey({ name, model: model || 'all' });
+                state.apiKeys.push({ ...result, show: false, showDetail: false });
+                showToast('API key created!', 'success');
+                render();
+            } catch (err) {
+                showToast('Failed to create key: ' + err.message, 'error');
+            }
+        }
+
+        async function deleteApiKey(index) {
+            const key = state.apiKeys[index];
+            if (!confirm('Delete API key "' + key.name + '"? This cannot be undone.')) return;
+
+            try {
+                await api.deleteApiKey(key.id);
+                state.apiKeys.splice(index, 1);
+                showToast('Key deleted', 'info');
+            } catch (err) {
+                // Delete locally anyway
+                state.apiKeys.splice(index, 1);
+                showToast('Deleted locally (sync failed)', 'warning');
+            }
+            render();
+        }
+
+        function toggleKeyVisibility(index) {
+            state.apiKeys[index].show = !state.apiKeys[index].show;
+            render();
+        }
+
+        function toggleKeyDetail(index) {
+            state.apiKeys[index].showDetail = !state.apiKeys[index].showDetail;
+            render();
+        }
+
+        function getApiGuideText(index) {
+            const key = state.apiKeys[index];
+            const model = key.model === 'all' ? 'qwen-plus' : key.model;
+            return `# TokenHub API Usage
+
+Base URL: https://api.tokenhub.dev/v1
+API Key: ${key.key}
+Model: ${model}
+
+# Python Example
+import openai
+
+openai.api_key = "${key.key}"
+openai.api_base = "https://api.tokenhub.dev/v1"
+
+response = openai.ChatCompletion.create(
+    model="${model}",
+    messages=[{"role": "user", "content": "Hello!"}]
+)
+print(response['choices'][0]['message']['content'])
+
+# cURL Example
+curl https://api.tokenhub.dev/v1/chat/completions \\
+  -H "Authorization: Bearer ${key.key}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model": "${model}", "messages": [{"role": "user", "content": "Hello!"}]}'`;
+        }
+
+        function copyToClipboard(text) {
+            navigator.clipboard.writeText(text).then(() => {
+                showToast('已复制到剪贴板', 'success');
+            });
+        }
+
+        function handleRecharge(tokens, price) {
+            showToast(`即将跳转到PayPal支付 $${price}...`, 'info');
+            // In real app, redirect to PayPal
+            setTimeout(() => {
+                state.balances.paid += tokens;
+                render();
+                showToast('充值成功！', 'success');
+            }, 2000);
+        }
+
+        function updateCustomPrice() {
+            const tokens = parseInt(document.getElementById('custom-tokens').value) || 0;
+            const price = (tokens / 1000000).toFixed(2);
+            document.getElementById('custom-price').textContent = price;
+        }
+
+        function handleCustomRecharge() {
+            const tokens = parseInt(document.getElementById('custom-tokens').value);
+            if (tokens && tokens >= 1000) {
+                handleRecharge(tokens, (tokens / 1000000).toFixed(2));
+            } else {
+                showToast('请输入有效的Token数量（最少1000）', 'error');
+            }
+        }
+
+        function handleWithdraw(e) {
+            e.preventDefault();
+            const amount = parseInt(document.getElementById('withdraw-amount').value);
+            const paypal = document.getElementById('withdraw-paypal').value;
+            
+            if (amount > state.balances.paid) {
+                showToast('余额不足', 'error');
+                return;
+            }
+            
+            showToast('提现申请已提交', 'success');
+            state.balances.paid -= amount;
+            render();
+        }
+
+        function togglePassword(id) {
+            const input = document.getElementById(id);
+            input.type = input.type === 'password' ? 'text' : 'password';
+        }
+
+        function showToast(message, type = 'info') {
+            const toast = document.createElement('div');
+            const bgColor = type === 'success' ? 'bg-green-500' : type === 'error' ? 'bg-red-500' : 'bg-primary-500';
+            toast.className = `fixed bottom-4 right-4 px-6 py-3 rounded-lg ${bgColor} text-white font-medium z-50 animate-fade-in`;
+            toast.textContent = message;
+            toast.style.animation = 'fadeIn 0.3s ease-out';
+            document.body.appendChild(toast);
+            setTimeout(() => toast.remove(), 3000);
+        }
+
+        // Router
+        function navigate(path) {
+            window.location.hash = path;
+        }
+
+        function handleRoute() {
+            const path = window.location.hash.slice(1) || '/';
+            const route = routes[path];
+            
+            if (!route) {
+                navigate('/');
+                return;
+            }
+            
+            if (route.auth && !state.isAuthenticated) {
+                navigate('/login');
+                return;
+            }
+            
+            if (route.admin && !state.isAdmin) {
+                navigate('/dashboard');
+                return;
+            }
+            
+            state.currentRoute = path;
+            render();
+        }
+
+        function render() {
+            const app = document.getElementById('app');
+            const path = state.currentRoute;
+            
+            let pageContent = '';
+            switch (path) {
+                case '/': pageContent = HomePage(); break;
+                case '/login': pageContent = LoginPage(); break;
+                case '/register': pageContent = RegisterPage(); break;
+                case '/dashboard': pageContent = DashboardPage(); break;
+                case '/api-keys': pageContent = ApiKeysPage(); loadPublicPricing(); break;
+                case '/recharge': pageContent = RechargePage(); break;
+                case '/withdraw': pageContent = WithdrawPage(); break;
+                case '/history': pageContent = HistoryPage(); break;
+                case '/admin': pageContent = AdminPage(); break;
+                default: pageContent = HomePage();
+            }
+            
+            app.innerHTML = pageContent;
+        }
+
+        // Initialize
+        window.addEventListener('hashchange', handleRoute);
+        window.addEventListener('load', handleRoute);
+
+        // Add fade-in animation
+        const style = document.createElement('style');
+        style.textContent = `
+            @keyframes fadeIn {
+                from { opacity: 0; transform: translateY(10px); }
+                to { opacity: 1; transform: translateY(0); }
+            }
+            .animate-fade-in {
+                animation: fadeIn 0.3s ease-out;
+            }
+        `;
+        document.head.appendChild(style);
+
+        console.log('TokenHub initialized');
+
+        // Pricing Configuration Functions
+        function initPricing() {
+            if (!state.pricing || Object.keys(state.pricing).length === 0) {
+                state.pricing = { ...mockPricing };
+            }
+        }
+
+        function showAddPricingModal() {
+            document.getElementById('addPricingModal').classList.remove('hidden');
+        }
+
+        function hideAddPricingModal() {
+            document.getElementById('addPricingModal').classList.add('hidden');
+            document.getElementById('new-pricing-key').value = '';
+            document.getElementById('new-pricing-name').value = '';
+            document.getElementById('new-pricing-input').value = '';
+            document.getElementById('new-pricing-output').value = '';
+            document.getElementById('new-pricing-provider').value = 'qwen';
+            document.getElementById('new-pricing-endpoint').value = '';
+            document.getElementById('new-pricing-context').value = '32000';
+            document.getElementById('new-pricing-active').value = 'true';
+            document.getElementById('new-pricing-desc').value = '';
+        }
+
+        function addPricingModel() {
+            const key = document.getElementById('new-pricing-key').value.trim();
+            const name = document.getElementById('new-pricing-name').value.trim();
+            const input = parseFloat(document.getElementById('new-pricing-input').value) || 0;
+            const output = parseFloat(document.getElementById('new-pricing-output').value) || 0;
+            const provider = document.getElementById('new-pricing-provider').value;
+            const endpoint = document.getElementById('new-pricing-endpoint').value.trim();
+            const context = parseInt(document.getElementById('new-pricing-context').value) || 32000;
+            const isActive = document.getElementById('new-pricing-active').value === 'true';
+            const desc = document.getElementById('new-pricing-desc').value.trim();
+
+            if (!key || !name) {
+                showToast('Please fill in model key and name', 'error');
+                return;
+            }
+
+            if (state.pricing[key]) {
+                showToast('Model key already exists', 'error');
+                return;
+            }
+
+            state.pricing[key] = {
+                name,
+                input_price: input,
+                output_price: output,
+                provider,
+                api_endpoint: endpoint || null,
+                context_window: context,
+                description: desc || null,
+                is_active: isActive
+            };
+
+            hideAddPricingModal();
+            savePricingConfig();
+            showToast('Model added successfully', 'success');
+        }
+
+        function editPricingModel(key) {
+            state.editingPricing = key;
+            render();
+        }
+
+        function cancelEditPricing() {
+            state.editingPricing = null;
+            render();
+        }
+
+        async function savePricingModel(key) {
+            const name = document.getElementById(`pricing-name-${key}`).value.trim();
+            const input = parseFloat(document.getElementById(`pricing-input-${key}`).value) || 0;
+            const output = parseFloat(document.getElementById(`pricing-output-${key}`).value) || 0;
+            const context = parseInt(document.getElementById(`pricing-context-${key}`).value) || 32000;
+            const provider = document.getElementById(`pricing-provider-${key}`).value;
+            const endpoint = document.getElementById(`pricing-endpoint-${key}`).value.trim();
+            const desc = document.getElementById(`pricing-desc-${key}`).value.trim();
+
+            if (!name) {
+                showToast('Model name is required', 'error');
+                return;
+            }
+
+            state.pricing[key] = {
+                name,
+                input_price: input,
+                output_price: output,
+                provider,
+                api_endpoint: endpoint || null,
+                context_window: context,
+                description: desc || null,
+                is_active: true
+            };
+
+            state.editingPricing = null;
+
+            try {
+                await api.updatePricing(Object.entries(state.pricing).map(([model_id, v]) => ({
+                    model_id,
+                    name: v.name,
+                    input_price: v.input_price || v.input || 0,
+                    output_price: v.output_price || v.output || 0,
+                    provider: v.provider || 'qwen',
+                    api_endpoint: v.api_endpoint || null,
+                    context_window: v.context_window || 32000,
+                    description: v.description || null
+                })));
+                // Refresh home page models
+                state.homeModels = [];
+                showToast('Model saved and synced!', 'success');
+            } catch (err) {
+                showToast('Saved locally (sync failed: ' + err.message + ')', 'warning');
+            }
+
+            render();
+        }
+
+        async function deletePricingModel(key) {
+            if (!confirm('Are you sure you want to delete this model: ' + key + '?')) return;
+
+            try {
+                await api.deletePricingModel(key);
+                delete state.pricing[key];
+                showToast('Model deleted', 'success');
+            } catch (err) {
+                // Delete locally even if API fails
+                delete state.pricing[key];
+                showToast('Deleted locally (sync failed)', 'warning');
+            }
+
+            state.editingPricing = null;
+            state.homeModels = [];
+            render();
+        }
+
+        async function savePricingConfig() {
+            try {
+                const payload = Object.entries(state.pricing).map(([model_id, v]) => ({
+                    model_id,
+                    name: v.name,
+                    input_price: v.input_price || v.input || 0,
+                    output_price: v.output_price || v.output || 0,
+                    provider: v.provider || 'qwen',
+                    api_endpoint: v.api_endpoint || null,
+                    context_window: v.context_window || 32000,
+                    description: v.description || null
+                }));
+
+                await api.updatePricing(payload);
+                state.homeModels = []; // Clear cache so home page reloads
+                showToast('Configuration saved and synced to homepage!', 'success');
+            } catch (err) {
+                showToast('Save failed: ' + err.message, 'error');
+            }
+        }
+
+        // Load public pricing for non-admin users (used in API Keys page)
+        async function loadPublicPricing() {
+            if (Object.keys(state.pricing || {}).length > 0) return;
+            try {
+                const pricing = await api.getPublicPricing();
+                if (pricing && pricing.length > 0) {
+                    const obj = {};
+                    pricing.forEach(p => { obj[p.model_id] = p; });
+                    state.pricing = obj;
+                    render();
+                }
+            } catch (err) {
+                console.error('Failed to load public pricing:', err);
+            }
+        }
+
+        // Load admin pricing on admin page load
+        async function loadAdminPricing() {
+            if (!state.isAdmin) return;
+            try {
+                const pricing = await api.getPricing();
+                if (pricing && pricing.length > 0) {
+                    // Convert array to object keyed by model_id
+                    const obj = {};
+                    pricing.forEach(p => {
+                        obj[p.model_id] = p;
+                    });
+                    state.pricing = obj;
+                }
+            } catch (err) {
+                console.error('Failed to load admin pricing:', err);
+            }
+        }
+
+        // Initialize pricing on load
+        initPricing();
+    </script>
+</body>
+</html>
